@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>台股多頭均線篩選器 + TradingView 圖表</title>
+  <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f1f5f9; --muted: #94a3b8; --accent: #3b82f6; --border: #334155; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 12px; }
+    .layout { display: grid; grid-template-columns: 480px 1fr; gap: 12px; height: calc(100vh - 24px); }
+    @media (max-width: 1024px) { .layout { grid-template-columns: 1fr; height: auto; } .chart-box { height: 520px; } }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+    .filters { padding: 12px; border-bottom: 1px solid var(--border); }
+    h1 { font-size: 16px; margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center; }
+    .meta { font-size: 12px; color: var(--muted); font-weight: normal; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+    .field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); }
+    .field input { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 5px 6px; font-size: 12px; width: 100%; }
+    .checks { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; margin-top: 6px; }
+    .checks label { display: flex; align-items: center; gap: 4px; cursor: pointer; background: var(--bg); padding: 4px 8px; border-radius: 5px; border: 1px solid var(--border); }
+    .checks input:checked + span { color: #60a5fa; font-weight: 600; }
+    .table-wrap { flex: 1; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 6px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+    th:nth-child(1), td:nth-child(1) { text-align: left; }
+    th { background: #0f172a; position: sticky; top: 0; cursor: pointer; z-index: 1; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover, tbody tr.active { background: #334155; }
+    .up { color: #f87171; }
+    .down { color: #4ade80; }
+    .chart-box { flex: 1; min-height: 400px; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <div class="panel">
+      <div class="filters">
+        <h1>
+          台股篩選器
+          <span id="meta" class="meta">載入中...</span>
+        </h1>
+        <div class="grid">
+          <div class="field"><label>搜尋代號/名稱</label><input id="fKw" placeholder="例: 2330" oninput="applyFilter()"></div>
+          <div class="field"><label>最低成交張數</label><input id="fVol" type="number" value="500" oninput="applyFilter()"></div>
+          <div class="field"><label>最高本益比(≤)</label><input id="fPe" type="number" placeholder="不限" oninput="applyFilter()"></div>
+          <div class="field"><label>最低殖利率%(≥)</label><input id="fYield" type="number" placeholder="不限" oninput="applyFilter()"></div>
+          <div class="field"><label>股價最低</label><input id="fPmin" type="number" placeholder="不限" oninput="applyFilter()"></div>
+          <div class="field"><label>股價最高</label><input id="fPmax" type="number" placeholder="不限" oninput="applyFilter()"></div>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="cPriceGt5" onchange="applyFilter()"><span>收盤>5MA</span></label>
+          <label><input type="checkbox" id="cPriceGt20" onchange="applyFilter()"><span>收盤>20MA</span></label>
+          <label><input type="checkbox" id="c5gt20" onchange="applyFilter()"><span>5MA>20MA</span></label>
+          <label><input type="checkbox" id="c20gt60" onchange="applyFilter()"><span>20MA>60MA</span></label>
+          <label><input type="checkbox" id="cBull" onchange="applyFilter()"><span>多頭排列</span></label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th onclick="sortBy('code')">股票</th>
+              <th onclick="sortBy('close')">收盤</th>
+              <th onclick="sortBy('change_pct')">漲跌%</th>
+              <th onclick="sortBy('volume')">量(張)</th>
+              <th onclick="sortBy('pe')">本益比</th>
+              <th onclick="sortBy('yield')">殖利率</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel chart-box" id="tv_chart_container"></div>
+  </div>
+
+  <script>
+    let allStocks = [];
+    let filtered = [];
+    let sortKey = 'volume';
+    let sortAsc = false;
+    let currentSymbol = '2330';
+
+    function loadChart(code) {
+      currentSymbol = code;
+      document.getElementById('tv_chart_container').innerHTML = '';
+      new TradingView.widget({
+        autosize: true,
+        symbol: `TWSE:${code}`,
+        interval: 'D',
+        timezone: 'Asia/Taipei',
+        theme: 'dark',
+        style: '1',
+        locale: 'zh_TW',
+        toolbar_bg: '#1e293b',
+        enable_publishing: false,
+        hide_side_toolbar: false, // 顯示左側畫線工具列
+        allow_symbol_change: true,
+        studies: [
+          "MASimple@tv-basicstudies"
+        ],
+        container_id: 'tv_chart_container'
+      });
+      renderTable();
+    }
+
+    async function init() {
+      try {
+        const res = await fetch('./stocks.json?t=' + Date.now());
+        const data = await res.json();
+        allStocks = data.stocks || [];
+        document.getElementById('meta').textContent = `${data.count} 檔｜更新：${data.updated_at}`;
+        applyFilter();
+        loadChart(filtered.length ? filtered[0].code : '2330');
+      } catch (e) {
+        document.getElementById('meta').textContent = '尚未產生 stocks.json，請先執行 Actions';
+        loadChart('2330');
+      }
+    }
+
+    function applyFilter() {
+      const kw = document.getElementById('fKw').value.trim().toLowerCase();
+      const volMin = parseFloat(document.getElementById('fVol').value);
+      const peMax = parseFloat(document.getElementById('fPe').value);
+      const yMin = parseFloat(document.getElementById('fYield').value);
+      const pMin = parseFloat(document.getElementById('fPmin').value);
+      const pMax = parseFloat(document.getElementById('fPmax').value);
+
+      const cP5 = document.getElementById('cPriceGt5').checked;
+      const cP20 = document.getElementById('cPriceGt20').checked;
+      const c520 = document.getElementById('c5gt20').checked;
+      const c2060 = document.getElementById('c20gt60').checked;
+      const cBull = document.getElementById('cBull').checked;
+
+      filtered = allStocks.filter(s => {
+        if (kw && !s.code.includes(kw) && !s.name.toLowerCase().includes(kw)) return false;
+        if (!isNaN(volMin) && s.volume < volMin) return false;
+        if (!isNaN(peMax) && (s.pe === null || s.pe <= 0 || s.pe > peMax)) return false;
+        if (!isNaN(yMin) && s.yield < yMin) return false;
+        if (!isNaN(pMin) && s.close < pMin) return false;
+        if (!isNaN(pMax) && s.close > pMax) return false;
+
+        if (cP5 && (!s.ma5 || s.close <= s.ma5)) return false;
+        if (cP20 && (!s.ma20 || s.close <= s.ma20)) return false;
+        if (c520 && (!s.ma5 || !s.ma20 || s.ma5 <= s.ma20)) return false;
+        if (c2060 && (!s.ma20 || !s.ma60 || s.ma20 <= s.ma60)) return false;
+        if (cBull && (!s.ma5 || !s.ma20 || !s.ma60 || !(s.close > s.ma5 && s.ma5 > s.ma20 && s.ma20 > s.ma60))) return false;
+        return true;
+      });
+      renderTable();
+    }
+
+    function sortBy(key) {
+      if (sortKey === key) sortAsc = !sortAsc;
+      else { sortKey = key; sortAsc = false; }
+      renderTable();
+    }
+
+    function renderTable() {
+      filtered.sort((a, b) => {
+        let va = a[sortKey] ?? -999999, vb = b[sortKey] ?? -999999;
+        if (typeof va === 'string') return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+        return sortAsc ? va - vb : vb - va;
+      });
+
+      document.getElementById('tbody').innerHTML = filtered.slice(0, 200).map(s => {
+        const cls = s.change_pct > 0 ? 'up' : (s.change_pct < 0 ? 'down' : '');
+        const sign = s.change_pct > 0 ? '+' : '';
+        const active = s.code === currentSymbol ? 'active' : '';
+        return `<tr class="${active}" onclick="loadChart('${s.code}')">
+          <td><b>${s.code}</b> ${s.name}</td>
+          <td>${s.close.toFixed(2)}</td>
+          <td class="${cls}">${sign}${s.change_pct.toFixed(2)}%</td>
+          <td>${s.volume.toLocaleString()}</td>
+          <td>${s.pe !== null ? s.pe.toFixed(1) : '-'}</td>
+          <td>${s.yield.toFixed(1)}%</td>
+        </tr>`;
+      }).join('');
+    }
+
+    init();
+  </script>
+</body>
+</html>

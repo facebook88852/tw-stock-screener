@@ -1,0 +1,55 @@
+name
+:
+Update TW Stock Data
+
+Copy path
+
+on
+:
+
+Copy path
+
+schedule
+:
+
+Copy path
+
+0
+:
+1 key
+
+Copy path
+workflow_dispatch
+:
+null
+
+Copy path
+
+permissions
+:
+
+Copy path
+contents
+:
+write
+
+Copy path
+
+jobs
+:
+
+Copy path
+
+build
+:
+
+Copy path
+runs-on
+:
+ubuntu-latest
+
+Copy path
+
+steps
+:
+5 個項目
